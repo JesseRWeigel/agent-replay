@@ -86,3 +86,28 @@ class ParseShapeTests(unittest.TestCase):
             self.assertEqual(run.returncode, 2, run.stderr)
             self.assertIn("no events from 2 lines", run.stderr)
             self.assertEqual(out.read_text(encoding="utf-8"), "last good replay")
+
+    def test_cli_preserves_valid_rows_amid_malformed_message_payloads(self):
+        malformed = [
+            {"content": [{"type": "text", "text": 123}]},
+            {"content": [{"type": "tool_result", "tool_use_id": "call", "content": [{"type": "text", "text": 42}]}]},
+            {"content": [{"type": "tool_use", "id": ["call"], "name": "tool", "input": {}}]},
+            {"content": "bad usage", "usage": ["invalid"]},
+            {"content": "bad model", "model": {"invalid": True}, "usage": {"input_tokens": 1}},
+            {"content": "bad count", "usage": {"input_tokens": "invalid"}},
+            {"content": "bad cache", "usage": {"cache_creation": {"ephemeral_1h_input_tokens": -1}}},
+        ]
+        rows = [user("first valid row")]
+        rows.extend({"type": "assistant", "message": msg} for msg in malformed)
+        rows.append(user("last valid row"))
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "test.jsonl"
+            out = Path(tmp) / "replay.html"
+            log.write_text("\n".join(map(json.dumps, rows)) + "\n", encoding="utf-8")
+            run = subprocess.run([sys.executable, "-m", "agent_replay.cli", str(log),
+                                  "-o", str(out)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            page = out.read_text(encoding="utf-8")
+            self.assertIn("first valid row", page)
+            self.assertIn("last valid row", page)
+            self.assertIn(f"{len(malformed)} unparsable", page)

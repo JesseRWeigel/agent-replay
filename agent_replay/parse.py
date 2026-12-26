@@ -90,6 +90,46 @@ def _chronological_key(record):
     return (0, datetime.min.replace(tzinfo=timezone.utc), "", source_row)
 
 
+def _valid_message_payload(rec):
+    """Validate known fields before extraction; keep unsupported block types visible."""
+    if any(not isinstance(rec.get(k, ""), (str, type(None)))
+           for k in ("uuid", "parentUuid")):
+        return False
+    msg = rec.get("message") or {}
+    if not isinstance(msg.get("model", ""), str):
+        return False
+    usage = msg.get("usage") or {}
+    if not isinstance(usage, dict):
+        return False
+    detail = usage.get("cache_creation") or {}
+    if not isinstance(detail, dict):
+        return False
+    for obj, names in ((usage, ("input_tokens", "output_tokens", "cache_read_input_tokens",
+                                "cache_creation_input_tokens")),
+                       (detail, ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"))):
+        for name in names:
+            value = obj.get(name)
+            if value is not None and (type(value) is not int or value < 0):
+                return False
+    for block in _blocks(msg.get("content")):
+        kind = block.get("type")
+        if kind in ("text", "thinking") and not isinstance(
+                block.get(kind), (str, type(None))):
+            return False
+        if kind == "tool_use" and any(not isinstance(block.get(k, ""), str)
+                                      for k in ("id", "name")):
+            return False
+        if kind == "tool_result":
+            if not isinstance(block.get("tool_use_id", ""), str):
+                return False
+            content = block.get("content")
+            if isinstance(content, list) and any(
+                isinstance(c, dict) and c.get("type") == "text"
+                and not isinstance(c.get("text", ""), str) for c in content):
+                return False
+    return True
+
+
 def parse_transcript(path, *, include_thinking: bool = False, include_sidechains: bool = True):
     """Return events and counts, skipping unparseable JSON or invalid record envelopes."""
     records = []
@@ -111,7 +151,8 @@ def parse_transcript(path, *, include_thinking: bool = False, include_sidechains
             if (not isinstance(rec, dict)
                     or not isinstance(rec.get("timestamp", ""), (str, type(None)))
                     or not isinstance(rec.get("type", ""), str)
-                    or not isinstance(rec.get("message"), (dict, type(None)))):
+                    or not isinstance(rec.get("message"), (dict, type(None)))
+                    or not _valid_message_payload(rec)):
                 stats["unparsable"] += 1
                 continue
             records.append((source_row, rec))
@@ -131,7 +172,7 @@ def parse_transcript(path, *, include_thinking: bool = False, include_sidechains
             if not include_sidechains:
                 continue
         ts = rec.get("timestamp") or ""
-        uuid = rec.get("uuid", "")
+        uuid = rec.get("uuid") or ""
         parent = rec.get("parentUuid") or ""
         msg = rec.get("message") or {}
         usage = msg.get("usage") or {}
