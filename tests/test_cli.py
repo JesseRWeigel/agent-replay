@@ -52,3 +52,31 @@ class OutputPathTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Keep this transcript.", output.read_text(encoding="utf-8"))
         self.assertEqual(self.source.read_bytes(), self.original)
+
+    def test_unpaired_surrogate_does_not_create_or_truncate_output(self):
+        self.source.write_text(json.dumps({
+            "type": "user",
+            "message": {"content": "broken \ud800 transcript"},
+        }) + "\n", encoding="utf-8")
+        output = self.root / "replay.html"
+        for existing in (False, True):
+            with self.subTest(existing=existing):
+                if existing:
+                    output.write_bytes(b"previous valid replay")
+                code, err = self.run_cli(output)
+                self.assertEqual(code, 2)
+                self.assertIn("UTF-8", err)
+                if existing:
+                    self.assertEqual(output.read_bytes(), b"previous valid replay")
+                else:
+                    self.assertFalse(output.exists())
+
+    def test_valid_unicode_remains_visible(self):
+        self.source.write_text(json.dumps({
+            "type": "user",
+            "message": {"content": "日本語 🌱"},
+        }) + "\n", encoding="utf-8")
+        output = self.root / "replay.html"
+        code, err = self.run_cli(output)
+        self.assertEqual(code, 0, err)
+        self.assertIn("日本語 🌱", output.read_text(encoding="utf-8"))
