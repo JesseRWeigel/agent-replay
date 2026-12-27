@@ -80,3 +80,32 @@ class OutputPathTests(unittest.TestCase):
         code, err = self.run_cli(output)
         self.assertEqual(code, 0, err)
         self.assertIn("日本語 🌱", output.read_text(encoding="utf-8"))
+
+    def test_invalid_utf8_row_counted_and_valid_neighbors_preserved(self):
+        self.source.write_bytes(
+            b'{"type":"user","message":{"content":"first intact"}}\n'
+            b'{"type":"user","message":{"content":"corrupt \xff row"}}\n'
+            + '{"type":"user","message":{"content":"日本語 � 🌱 last intact"}}\n'.encode("utf-8")
+        )
+        output = self.root / "replay.html"
+        code, err = self.run_cli(output)
+        self.assertEqual(code, 0, err)
+        page = output.read_text(encoding="utf-8")
+        self.assertIn("2 events from 3 transcript lines, 1 unparsable", page)
+        self.assertIn("first intact", page)
+        self.assertIn("日本語 � 🌱 last intact", page)
+        self.assertNotIn("corrupt", page)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main([str(self.source), "--audit-only"])
+        self.assertEqual(code, 0)
+        self.assertIn("3 lines, 2 events, 1 unparsable", out.getvalue())
+
+    def test_only_invalid_utf8_refuses_to_replace_output(self):
+        self.source.write_bytes(b'{"type":"user","message":{"content":"\xff"}}\n')
+        output = self.root / "replay.html"
+        output.write_bytes(b"previous valid replay")
+        code, err = self.run_cli(output)
+        self.assertEqual(code, 2)
+        self.assertIn("produced no events", err)
+        self.assertEqual(output.read_bytes(), b"previous valid replay")

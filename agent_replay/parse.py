@@ -134,15 +134,21 @@ def parse_transcript(path, *, include_thinking: bool = False, include_sidechains
     """Return events and counts, skipping unparseable JSON or invalid record envelopes."""
     records = []
     stats = {"lines": 0, "unparsable": 0, "ignored": 0, "sidechain": 0}
-    with open(path, encoding="utf-8", errors="replace") as fh:
+    # Preserve universal newline handling while distinguishing invalid source bytes
+    # from an actual U+FFFD replacement character in valid transcript text.
+    with open(path, encoding="utf-8", errors="surrogateescape") as fh:
         for source_row, line in enumerate(fh):
             line = line.strip()
             if not line:
                 continue
             stats["lines"] += 1
             try:
+                # surrogateescape preserves undecodable bytes as low surrogates.
+                # Reject that row rather than silently presenting altered text as
+                # evidence; a literal JSON surrogate escape is still parsed normally.
+                line.encode("utf-8")
                 rec = json.loads(line)
-            except json.JSONDecodeError:
+            except (UnicodeEncodeError, json.JSONDecodeError):
                 # Counted, not hidden. A truncated final line is normal for a live session.
                 stats["unparsable"] += 1
                 continue
