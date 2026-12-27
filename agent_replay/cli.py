@@ -187,9 +187,19 @@ def main(argv=None) -> int:
         sys.stderr.write("Could not check whether input and output are the same file.\n")
         return 2
 
-    with open(a.out, "w", encoding="utf-8") as fh:
-        fh.write(page)
-    size = os.path.getsize(a.out)
+    # Encode before opening the destination. JSON strings can legally be decoded by
+    # Python with unpaired surrogates, which cannot be written as UTF-8. Opening first
+    # would truncate an existing valid replay before the encoding failure.
+    try:
+        encoded_page = page.encode("utf-8")
+    except UnicodeEncodeError:
+        sys.stderr.write("Replay contains text that cannot be encoded as UTF-8; "
+                         "nothing was written.\n")
+        return 2
+
+    with open(a.out, "wb") as fh:
+        fh.write(encoded_page)
+    size = len(encoded_page)
     if a.format == "minecraft-trial":
         sys.stderr.write(f"wrote {a.out} ({visible_events} events; token use and cost not supplied)\n")
         return 0
