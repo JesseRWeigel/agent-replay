@@ -280,9 +280,14 @@ def build(events, meta: dict, *, max_output: int = 6000) -> str:
         diff = None
         if e.kind == "tool_use" and e.tool_input:
             ti = dict(e.tool_input)
-            if e.tool in ("Edit", "NotebookEdit") and "old_string" in ti:
-                diff = _diff_lines(ti.pop("old_string", ""), ti.pop("new_string", ""))
-            if e.tool == "Write" and "content" in ti:
+            # A failed tool call can have valid JSON arguments with invalid field types.
+            # Keep those visible as ordinary arguments instead of constructing a false diff
+            # or letting a malformed call abort the entire replay.
+            if (e.tool in ("Edit", "NotebookEdit")
+                    and isinstance(ti.get("old_string"), str)
+                    and isinstance(ti.get("new_string"), str)):
+                diff = _diff_lines(ti.pop("old_string"), ti.pop("new_string"))
+            if e.tool == "Write" and isinstance(ti.get("content"), str):
                 c = ti.pop("content", "")
                 diff = [f"+{l}" for l in c.split("\n")[:40]]
                 if c.count("\n") > 40:
