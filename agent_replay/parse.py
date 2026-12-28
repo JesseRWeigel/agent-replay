@@ -116,9 +116,11 @@ def _valid_message_payload(rec):
         if kind in ("text", "thinking") and not isinstance(
                 block.get(kind), (str, type(None))):
             return False
-        if kind == "tool_use" and any(not isinstance(block.get(k, ""), str)
-                                      for k in ("id", "name")):
-            return False
+        if kind == "tool_use":
+            if any(not isinstance(block.get(k, ""), str) for k in ("id", "name")):
+                return False
+            if not isinstance(block.get("input"), (dict, type(None))):
+                return False
         if kind == "tool_result":
             if not isinstance(block.get("tool_use_id", ""), str):
                 return False
