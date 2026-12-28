@@ -111,3 +111,40 @@ class ParseShapeTests(unittest.TestCase):
             self.assertIn("first valid row", page)
             self.assertIn("last valid row", page)
             self.assertIn(f"{len(malformed)} unparsable", page)
+
+    def test_cli_handles_invalid_tool_arguments_and_preserves_diffs(self):
+        def call(name, arguments, call_id):
+            return {"type": "assistant", "timestamp": "2026-11-19T10:00:00Z",
+                    "message": {"content": [{
+                "type": "tool_use", "id": call_id, "name": name, "input": arguments,
+            }]}}
+
+        rows = [
+            user("before malformed calls"),
+            call("Bash", "not an argument object", "bad-envelope"),
+            call("Write", {"file_path": "note.txt", "content": 123}, "bad-write"),
+            call("Edit", {"old_string": "before", "new_string": ["after"]}, "bad-edit"),
+            call("Edit", {"old_string": "one", "new_string": "two"}, "good-edit"),
+            call("Write", {"file_path": "note.txt", "content": "hello"}, "good-write"),
+            user("after malformed calls"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "test.jsonl"
+            out = Path(tmp) / "replay.html"
+            log.write_text("\n".join(map(json.dumps, rows)) + "\n", encoding="utf-8")
+            run = subprocess.run([sys.executable, "-m", "agent_replay.cli", str(log),
+                                  "-o", str(out)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            page = out.read_text(encoding="utf-8")
+            self.assertIn("1 unparsable", page)
+            payload = json.loads(page.split('<script id="events" type="application/json">', 1)[1]
+                                 .split("</script>", 1)[0])
+            self.assertEqual(payload[0]["text"], "before malformed calls")
+            self.assertEqual(payload[-1]["text"], "after malformed calls")
+            self.assertEqual(len(payload), 6)
+            self.assertEqual(json.loads(payload[1]["args"])["content"], 123)
+            self.assertIsNone(payload[1]["diff"])
+            self.assertEqual(json.loads(payload[2]["args"])["new_string"], ["after"])
+            self.assertIsNone(payload[2]["diff"])
+            self.assertEqual(payload[3]["diff"], ["-one", "+two"])
+            self.assertEqual(payload[4]["diff"], ["+hello"])
