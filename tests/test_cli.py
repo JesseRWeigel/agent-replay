@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from agent_replay import cli
 
@@ -109,3 +110,33 @@ class OutputPathTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("produced no events", err)
         self.assertEqual(output.read_bytes(), b"previous valid replay")
+
+    def test_output_io_error_is_reported_without_traceback(self):
+        for output in (self.root / "missing" / "replay.html", self.root):
+            with self.subTest(output=output):
+                code, err = self.run_cli(output)
+                self.assertEqual(code, 2)
+                self.assertIn("Could not write replay", err)
+                self.assertNotIn("Traceback", err)
+
+    def test_failed_publish_preserves_previous_output_and_cleans_temp(self):
+        output = self.root / "replay.html"
+        output.write_bytes(b"previous valid replay")
+        before = set(self.root.iterdir())
+        with patch("agent_replay.cli.os.replace", side_effect=OSError("injected failure")) as replace:
+            code, err = self.run_cli(output)
+        self.assertTrue(replace.called)
+        self.assertEqual(code, 2)
+        self.assertIn("Could not write replay", err)
+        self.assertEqual(output.read_bytes(), b"previous valid replay")
+        self.assertEqual(set(self.root.iterdir()), before)
+
+    def test_export_to_symlink_updates_target_without_replacing_link(self):
+        target = self.root / "real.html"
+        target.write_bytes(b"old output")
+        alias = self.root / "alias.html"
+        alias.symlink_to(target)
+        code, err = self.run_cli(alias)
+        self.assertEqual(code, 0, err)
+        self.assertTrue(alias.is_symlink())
+        self.assertIn("Keep this transcript.", target.read_text(encoding="utf-8"))

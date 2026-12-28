@@ -13,6 +13,8 @@ import glob
 import json
 import os
 import sys
+import stat
+import tempfile
 
 from . import cost, parse, redact, render, minecraft
 
@@ -178,7 +180,8 @@ def main(argv=None) -> int:
 
     # Compare file identity, not path spelling: a symlink or hard link can name the input.
     try:
-        if os.path.samefile(path, a.out):
+        destination = os.path.realpath(a.out)
+        if os.path.samefile(path, destination):
             sys.stderr.write("Input and output refer to the same file; nothing was written.\n")
             return 2
     except FileNotFoundError:
@@ -197,8 +200,32 @@ def main(argv=None) -> int:
                          "nothing was written.\n")
         return 2
 
-    with open(a.out, "wb") as fh:
-        fh.write(encoded_page)
+    # Publish only a fully written file. A disk error or failed replacement must
+    # not truncate a previous replay. Resolve aliases above to retain ordinary
+    # symlink-to-output behaviour; never replace a directory or special file.
+    temporary = None
+    try:
+        try:
+            if not stat.S_ISREG(os.stat(destination).st_mode):
+                raise OSError("output is not a regular file")
+        except FileNotFoundError:
+            pass
+        with tempfile.NamedTemporaryFile(
+                mode="wb", dir=os.path.dirname(destination),
+                prefix=".agent-replay-", suffix=".tmp", delete=False) as fh:
+            temporary = fh.name
+            fh.write(encoded_page)
+        os.replace(temporary, destination)
+        temporary = None
+    except OSError:
+        sys.stderr.write("Could not write replay; destination was not replaced.\n")
+        return 2
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                sys.stderr.write("Could not remove incomplete temporary replay.\n")
     size = len(encoded_page)
     if a.format == "minecraft-trial":
         sys.stderr.write(f"wrote {a.out} ({visible_events} events; token use and cost not supplied)\n")
