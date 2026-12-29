@@ -148,3 +148,26 @@ class ParseShapeTests(unittest.TestCase):
             self.assertIsNone(payload[2]["diff"])
             self.assertEqual(payload[3]["diff"], ["-one", "+two"])
             self.assertEqual(payload[4]["diff"], ["+hello"])
+
+    def test_cli_counts_ambiguous_json_rows_instead_of_replaying_them(self):
+        rows = [
+            json.dumps(user("before malformed rows")),
+            '{"type":"user","message":{"content":"contradictory first","content":"contradictory last"}}',
+            '{"type":"user","type":"assistant","message":{"content":"ambiguous role"}}',
+            '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"call","name":"Bash","input":{"duration":NaN}}]}}',
+            '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"call","name":"Bash","input":{"duration":Infinity}}]}}',
+            json.dumps(user("after malformed rows")),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "test.jsonl"
+            out = Path(tmp) / "replay.html"
+            log.write_text("\n".join(rows) + "\n", encoding="utf-8")
+            run = subprocess.run([sys.executable, "-m", "agent_replay.cli", str(log),
+                                  "-o", str(out)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            page = out.read_text(encoding="utf-8")
+            self.assertIn("4 unparsable", page)
+            payload = json.loads(page.split('<script id="events" type="application/json">', 1)[1]
+                                 .split("</script>", 1)[0])
+            self.assertEqual([event["text"] for event in payload],
+                             ["before malformed rows", "after malformed rows"])
