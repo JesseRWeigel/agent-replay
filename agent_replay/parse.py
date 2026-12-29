@@ -132,6 +132,22 @@ def _valid_message_payload(rec):
     return True
 
 
+def _unique_members(pairs):
+    """Reject conflicting JSON object members, including nested message fields."""
+    result = {}
+    for name, value in pairs:
+        if name in result:
+            raise ValueError("Duplicate JSON object member")
+        result[name] = value
+    return result
+
+
+def _reject_nonfinite_constant(value):
+    # Python's decoder accepts these non-JSON tokens by default. They cannot
+    # be faithfully represented as JSON in the exported replay.
+    raise ValueError("Non-finite JSON constant")
+
+
 def parse_transcript(path, *, include_thinking: bool = False, include_sidechains: bool = True):
     """Return events and counts, skipping unparseable JSON or invalid record envelopes."""
     records = []
@@ -149,8 +165,9 @@ def parse_transcript(path, *, include_thinking: bool = False, include_sidechains
                 # Reject that row rather than silently presenting altered text as
                 # evidence; a literal JSON surrogate escape is still parsed normally.
                 line.encode("utf-8")
-                rec = json.loads(line)
-            except (UnicodeEncodeError, json.JSONDecodeError):
+                rec = json.loads(line, object_pairs_hook=_unique_members,
+                                 parse_constant=_reject_nonfinite_constant)
+            except (UnicodeEncodeError, ValueError):
                 # Counted, not hidden. A truncated final line is normal for a live session.
                 stats["unparsable"] += 1
                 continue
