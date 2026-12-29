@@ -79,7 +79,7 @@ def main(argv=None) -> int:
                    help="do not replace the home directory path with ~")
     p.add_argument("--list", action="store_true", help="list recent transcripts and exit")
     p.add_argument("--audit-only", action="store_true",
-                   help="report what would be redacted, write nothing")
+                   help="report what would be redacted and check the finished replay; write nothing")
     p.add_argument("--allow-leaks", action="store_true",
                    help="write the file even if the post-render scan finds something. "
                         "Refuses by default, and you should leave it that way")
@@ -142,12 +142,11 @@ def main(argv=None) -> int:
             print(f"  {r.count:>5}  {k:<18} e.g. {', '.join(r.samples)}")
         if a.format == "minecraft-trial":
             print("  Token use and cost not supplied")
-            return 0
-        c = cost.accumulate(events)
-        print(f"  {c.total_tokens:,} tokens, API-equivalent USD ${c.dollars:,.2f} "
-              f"({c.priced_calls} exact, {c.estimated_calls} family-estimated, "
-              f"{c.unpriced_calls} unavailable; not an invoice)")
-        return 0
+        else:
+            c = cost.accumulate(events)
+            print(f"  {c.total_tokens:,} tokens, API-equivalent USD ${c.dollars:,.2f} "
+                  f"({c.priced_calls} exact, {c.estimated_calls} family-estimated, "
+                  f"{c.unpriced_calls} unavailable; not an invoice)")
 
     title = a.title or f"Agent run: {os.path.basename(path)[:8]}"
     subtitle = (f"{visible_events:,} events from {stats['lines']:,} transcript lines"
@@ -164,6 +163,13 @@ def main(argv=None) -> int:
     # The refusal. Scanning the finished page, with a checker that shares no pattern with the
     # redactors, is the only step here that can catch a redactor being wrong.
     leaks = redact.audit(page)
+    if leaks and a.audit_only:
+        sys.stderr.write(
+            f"AUDIT FAILED: {len(leaks)} credential-shaped string(s) survived redaction.\n")
+        for label, excerpt in leaks[:10]:
+            sys.stderr.write(f"  {label}: {excerpt}\n")
+        sys.stderr.write("Nothing was written.\n")
+        return 1
     if leaks:
         sys.stderr.write(
             f"REFUSING to write {a.out}: {len(leaks)} credential-shaped string(s) survived "
@@ -177,6 +183,16 @@ def main(argv=None) -> int:
                 "checked the match yourself and it is a false positive.\n")
             return 1
         sys.stderr.write("--allow-leaks given, writing anyway.\n")
+
+    if a.audit_only:
+        try:
+            page.encode("utf-8")
+        except UnicodeEncodeError:
+            sys.stderr.write("Replay contains text that cannot be encoded as UTF-8; "
+                             "nothing was written.\n")
+            return 2
+        print("  Finished replay passed the independent leak check; nothing was written.")
+        return 0
 
     # Compare file identity, not path spelling: a symlink or hard link can name the input.
     try:
