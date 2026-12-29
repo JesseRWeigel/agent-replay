@@ -139,6 +139,12 @@ replay looks like a clean run.
 **A record the parser does not understand is kept as an `unknown` event**, not dropped. Silently
 skipping is how an exporter produces a replay that looks complete and is not.
 
+**Tool result names are evidence, not guesses.** A recorded parent UUID and tool ID can
+disambiguate reused IDs; otherwise the ID must be unique within the same main/subagent
+scope. Results without a reliable call name remain visible (including errors) and are
+counted as unlinked in the replay subtitle and audit. Filtering out subagents does not
+allow their calls to be attributed to main-chain results.
+
 ## Minecraft trial walkthroughs
 
 Use `--format minecraft-trial` with a deliberately prepared, narrow summary JSON to replay
