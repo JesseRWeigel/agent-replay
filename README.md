@@ -122,7 +122,7 @@ pip install -e .
 agent-replay --list                          # recent transcripts, largest first
 agent-replay                                 # export the most recent one
 agent-replay run.jsonl -o replay.html
-agent-replay run.jsonl --audit-only          # report what would be removed, write nothing
+agent-replay run.jsonl --audit-only          # report redactions and check the finished replay, write nothing
 agent-replay run.jsonl --include-thinking    # reasoning blocks, excluded by default
 agent-replay run.jsonl --no-sidechains       # drop subagent transcripts
 ```
