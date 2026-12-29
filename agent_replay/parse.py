@@ -95,15 +95,19 @@ def _valid_message_payload(rec):
     if any(not isinstance(rec.get(k, ""), (str, type(None)))
            for k in ("uuid", "parentUuid")):
         return False
+    if not isinstance(rec.get("isSidechain"), (bool, type(None))):
+        return False
     msg = rec.get("message") or {}
     if not isinstance(msg.get("model", ""), str):
         return False
-    usage = msg.get("usage") or {}
-    if not isinstance(usage, dict):
+    usage = msg.get("usage")
+    if not isinstance(usage, (dict, type(None))):
         return False
-    detail = usage.get("cache_creation") or {}
-    if not isinstance(detail, dict):
+    usage = usage or {}
+    detail = usage.get("cache_creation")
+    if not isinstance(detail, (dict, type(None))):
         return False
+    detail = detail or {}
     for obj, names in ((usage, ("input_tokens", "output_tokens", "cache_read_input_tokens",
                                 "cache_creation_input_tokens")),
                        (detail, ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"))):
@@ -122,6 +126,8 @@ def _valid_message_payload(rec):
             if not isinstance(block.get("input"), (dict, type(None))):
                 return False
         if kind == "tool_result":
+            if not isinstance(block.get("is_error"), (bool, type(None))):
+                return False
             if not isinstance(block.get("tool_use_id", ""), str):
                 return False
             content = block.get("content")

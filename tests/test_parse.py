@@ -171,3 +171,46 @@ class ParseShapeTests(unittest.TestCase):
                                  .split("</script>", 1)[0])
             self.assertEqual([event["text"] for event in payload],
                              ["before malformed rows", "after malformed rows"])
+
+    def test_cli_rejects_non_boolean_flags_and_falsey_invalid_usage(self):
+        def bad_result(value):
+            return {"type": "user", "message": {"content": [{
+                "type": "tool_result", "tool_use_id": "call",
+                "content": "bad result flag", "is_error": value,
+            }]}}
+        rows = [
+            user("before malformed flags"),
+            dict(user("bad sidechain flag"), isSidechain="false"),
+            bad_result("false"),
+            bad_result(0),
+            {"type": "assistant", "message": {"content": "bad usage list", "usage": []}},
+            {"type": "assistant", "message": {"content": "bad usage boolean", "usage": False}},
+            {"type": "assistant", "message": {"content": "bad cache list", "usage": {"cache_creation": []}}},
+            dict(user("main branch"), isSidechain=False),
+            dict(user("side branch"), isSidechain=True),
+            {"type": "assistant", "message": {"content": "empty usage is valid", "usage": {}}},
+            {"type": "assistant", "message": {"content": "null usage is valid", "usage": None}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "good",
+                                                     "content": "successful result", "is_error": False}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "failed",
+                                                     "content": "failed result", "is_error": True}]}},
+            user("after malformed flags"),
+        ]
+        for row in rows:
+            row["timestamp"] = "2026-11-19T10:00:00Z"
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "test.jsonl"
+            out = Path(tmp) / "replay.html"
+            log.write_text("\n".join(map(json.dumps, rows)) + "\n", encoding="utf-8")
+            run = subprocess.run([sys.executable, "-m", "agent_replay.cli", str(log),
+                                  "-o", str(out), "--no-sidechains"], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            page = out.read_text(encoding="utf-8")
+            self.assertIn("6 unparsable", page)
+            payload = json.loads(page.split('<script id="events" type="application/json">', 1)[1]
+                                 .split("</script>", 1)[0])
+            self.assertEqual([event["text"] for event in payload], [
+                "before malformed flags", "main branch", "empty usage is valid",
+                "null usage is valid", "successful result", "failed result", "after malformed flags",
+            ])
+            self.assertEqual([e["err"] for e in payload if e["kind"] == "tool_result"], [False, True])
