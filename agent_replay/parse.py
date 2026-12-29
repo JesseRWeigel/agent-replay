@@ -184,7 +184,8 @@ def _check_depth(value):
 def parse_transcript(path, *, include_thinking: bool = False, include_sidechains: bool = True):
     """Return events and counts, skipping unparseable JSON or invalid record envelopes."""
     records = []
-    stats = {"lines": 0, "unparsable": 0, "ignored": 0, "sidechain": 0}
+    stats = {"lines": 0, "unparsable": 0, "ignored": 0, "sidechain": 0,
+             "unlinked_tool_results": 0}
     # Preserve universal newline handling while distinguishing invalid source bytes
     # from an actual U+FFFD replacement character in valid transcript text.
     with open(path, encoding="utf-8", errors="surrogateescape") as fh:
@@ -221,12 +222,26 @@ def parse_transcript(path, *, include_thinking: bool = False, include_sidechains
 
     events: list[Event] = []
     i = 0
+    # Index validated calls before the sidechain filter. Hidden calls can still
+    # establish that a result's explicit parent belongs to another branch, but
+    # their tool names must never be assigned to a visible main-chain result.
+    by_id = {}
+    by_parent = {}
     for source_row, rec in records:
         rtype = rec.get("type", "")
         if rtype in IGNORED_TYPES:
             stats["ignored"] += 1
             continue
         side = bool(rec.get("isSidechain"))
+        if rtype in ("user", "assistant"):
+            for block in _blocks((rec.get("message") or {}).get("content")):
+                if block.get("type") == "tool_use" and block.get("id"):
+                    call_id = block["id"]
+                    name = block.get("name", "?")
+                    uuid = rec.get("uuid")
+                    by_id.setdefault((side, call_id), []).append(name)
+                    if uuid:
+                        by_parent.setdefault((uuid, call_id), []).append((side, name))
         if side:
             stats["sidechain"] += 1
             if not include_sidechains:
@@ -308,11 +323,23 @@ def parse_transcript(path, *, include_thinking: bool = False, include_sidechains
             event.message_id = message_id
             event.source_row = source_row
 
-    # Pair each tool_result back to the call that produced it, so the UI can nest them.
-    by_id = {e.tool_id: e for e in events if e.kind == "tool_use" and e.tool_id}
+    # Attribute results only when the recorded parent and tool ID identify one
+    # call, or the ID is otherwise unique within the same sidechain scope. A
+    # reused ID without a matching parent is not evidence that the last call was
+    # its source. Keep the result, including any error, without a guessed name.
     for e in events:
-        if e.kind == "tool_result" and e.tool_id in by_id:
-            e.tool = by_id[e.tool_id].tool
+        if e.kind != "tool_result":
+            continue
+        direct = by_parent.get((e.parent, e.tool_id), [])
+        if direct:
+            if len(direct) == 1 and direct[0][0] == e.sidechain:
+                e.tool = direct[0][1]
+        else:
+            candidates = by_id.get((e.sidechain, e.tool_id), [])
+            if len(candidates) == 1:
+                e.tool = candidates[0]
+        if not e.tool:
+            stats["unlinked_tool_results"] += 1
 
     stats["events"] = sum(not event.hidden for event in events)
     return events, stats

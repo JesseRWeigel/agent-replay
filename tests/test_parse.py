@@ -240,3 +240,94 @@ class ParseShapeTests(unittest.TestCase):
             self.assertEqual(payload[0]["text"], "before malformed data")
             self.assertEqual(json.loads(payload[1]["args"]), {"value": 1250.0})
             self.assertEqual(payload[2]["text"], "after malformed data")
+
+
+class ToolResultAttributionTests(unittest.TestCase):
+    @staticmethod
+    def fixture():
+        def call(uuid, name, call_id, ts, side=False):
+            return {
+                "type": "assistant", "uuid": uuid, "timestamp": ts, "isSidechain": side,
+                "message": {"content": [{"type": "tool_use", "name": name,
+                                        "id": call_id, "input": {}}]},
+            }
+
+        def result(text, call_id, ts, parent=None, side=False):
+            return {
+                "type": "user", "parentUuid": parent, "timestamp": ts, "isSidechain": side,
+                "message": {"content": [{"type": "tool_result", "tool_use_id": call_id,
+                                        "is_error": True, "content": text}]},
+            }
+
+        return [
+            # Out-of-file-order branch records, with a reused tool ID across two main branches.
+            result("first main result", "reused", "2026-11-19T10:00:02Z", "read-call"),
+            call("write-call", "Write", "reused", "2026-11-19T10:00:03Z"),
+            call("read-call", "Read", "reused", "2026-11-19T10:00:01Z"),
+            result("second main result", "reused", "2026-11-19T10:00:04Z", "write-call"),
+            result("ambiguous main result", "reused", "2026-11-19T10:00:05Z"),
+            call("sub-call", "Bash", "reused", "2026-11-19T10:00:06Z", True),
+            result("side result", "reused", "2026-11-19T10:00:07Z", "sub-call", True),
+            call("sub-only", "Grep", "cross", "2026-11-19T10:00:08Z", True),
+            result("other branch result", "cross", "2026-11-19T10:00:09Z"),
+            call("ordinary", "Glob", "unique", "2026-11-19T10:00:10Z"),
+            result("unique result", "unique", "2026-11-19T10:00:11Z"),
+            result("missing result", "missing", "2026-11-19T10:00:12Z"),
+            call("main-cross-call", "List", "cross-with-main", "2026-11-19T10:00:13Z"),
+            call("side-cross-call", "Search", "cross-with-main", "2026-11-19T10:00:14Z", True),
+            # An explicitly cross-scope parent must not fall back to a unique main call,
+            # even when the sidechain's actual call is filtered from the replay.
+            result("conflicting parent", "cross-with-main", "2026-11-19T10:00:15Z",
+                   "side-cross-call"),
+            call("duplicated-uuid", "Edit", "dup", "2026-11-19T10:00:16Z"),
+            call("duplicated-uuid", "Write", "dup", "2026-11-19T10:00:17Z"),
+            result("duplicate parent", "dup", "2026-11-19T10:00:18Z", "duplicated-uuid"),
+        ]
+
+    def test_results_do_not_inherit_last_matching_id_across_branches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "test.jsonl"
+            log.write_text("\n".join(map(json.dumps, self.fixture())) + "\n")
+            events, stats = parse_transcript(log)
+        self.assertEqual([(e.text, e.tool) for e in events if e.kind == "tool_result"], [
+            ("first main result", "Read"),
+            ("second main result", "Write"),
+            ("ambiguous main result", ""),
+            ("side result", "Bash"),
+            ("other branch result", ""),
+            ("unique result", "Glob"),
+            ("missing result", ""),
+            ("conflicting parent", ""),
+            ("duplicate parent", ""),
+        ])
+        self.assertEqual(stats["unlinked_tool_results"], 5)
+
+    def test_cli_keeps_ambiguous_results_visible_with_an_explicit_warning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "test.jsonl"
+            out = Path(tmp) / "replay.html"
+            log.write_text("\n".join(map(json.dumps, self.fixture())) + "\n")
+            for flags in ([], ["--no-sidechains"]):
+                with self.subTest(flags=flags):
+                    run = subprocess.run([sys.executable, "-m", "agent_replay.cli", str(log),
+                                          "-o", str(out), *flags], capture_output=True, text=True)
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    page = out.read_text()
+                    payload = json.loads(page.split('<script id="events" type="application/json">', 1)[1]
+                                         .split("</script>", 1)[0])
+                    results = {e["text"]: e["tool"] for e in payload if e["kind"] == "tool_result"}
+                    self.assertEqual(results["first main result"], "Read")
+                    self.assertEqual(results["second main result"], "Write")
+                    self.assertEqual(results["ambiguous main result"], "")
+                    self.assertEqual(results["other branch result"], "")
+                    self.assertEqual(results["unique result"], "Glob")
+                    self.assertEqual(results["missing result"], "")
+                    self.assertEqual(results["conflicting parent"], "")
+                    self.assertEqual(results["duplicate parent"], "")
+                    self.assertEqual("side result" in results, not flags)
+                    self.assertIn("5 unlinked tool results", page)
+                    self.assertTrue(all(e["err"] for e in payload if e["kind"] == "tool_result"))
+                    audit = subprocess.run([sys.executable, "-m", "agent_replay.cli", str(log),
+                                            "--audit-only", *flags], capture_output=True, text=True)
+                    self.assertEqual(audit.returncode, 0, audit.stderr)
+                    self.assertIn("5 unlinked tool results", audit.stdout)

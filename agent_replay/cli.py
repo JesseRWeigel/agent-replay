@@ -121,6 +121,7 @@ def main(argv=None) -> int:
         sys.stderr.write("Invalid or unreadable input; no output written.\n")
         return 2
     visible_events = stats["events"]
+    unlinked = stats.get("unlinked_tool_results", 0)
     if not visible_events:
         sys.stderr.write(
             f"{path} produced no events from {stats['lines']} lines. "
@@ -135,7 +136,8 @@ def main(argv=None) -> int:
     if a.audit_only:
         print(f"{path}")
         print(f"  {stats['lines']:,} lines, {visible_events:,} events, "
-              f"{stats['unparsable']} unparsable, {stats['ignored']:,} metadata records")
+              f"{stats['unparsable']} unparsable, {stats['ignored']:,} metadata records"
+              + (f", {unlinked:,} unlinked tool results" if unlinked else ""))
         if not found:
             print("  nothing to redact")
         for k, r in sorted(found.items()):
@@ -151,7 +153,8 @@ def main(argv=None) -> int:
     title = a.title or f"Agent run: {os.path.basename(path)[:8]}"
     subtitle = (f"{visible_events:,} events from {stats['lines']:,} transcript lines"
                 + (f", {stats['unparsable']} unparsable" if stats["unparsable"] else "")
-                + (f", {stats['sidechain']:,} from subagents" if stats["sidechain"] else ""))
+                + (f", {stats['sidechain']:,} from subagents" if stats["sidechain"] else "")
+                + (f", {unlinked:,} unlinked tool results" if unlinked else ""))
     if a.format == "minecraft-trial":
         subtitle = stats["notice"]
     page = render.build(events, {
