@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import io
 import json
@@ -45,6 +46,22 @@ class OutputPathTests(unittest.TestCase):
         code, _ = self.run_cli(self.source, "--audit-only")
         self.assertEqual(code, 0)
         self.assertEqual(self.source.read_bytes(), self.original)
+
+    def test_audit_only_reports_same_refusal_as_export(self):
+        from tests.test_redact import key
+        hidden = base64.b64encode(key("ghp_", 36).encode()).decode()
+        self.source.write_text(json.dumps({
+            "type": "user",
+            "message": {"content": "Encoded fixture: " + hidden},
+        }) + "\n", encoding="utf-8")
+        output = self.root / "replay.html"
+        output.write_bytes(b"previous valid replay")
+        for options in ((), ("--audit-only",), ("--audit-only", "--allow-leaks")):
+            with self.subTest(options=options):
+                code, err = self.run_cli(output, *options)
+                self.assertEqual(code, 1, err)
+                self.assertIn("base64-encoded", err)
+                self.assertEqual(output.read_bytes(), b"previous valid replay")
 
     def test_export_still_replaces_an_existing_distinct_output(self):
         output = self.root / "replay.html"
