@@ -19,6 +19,7 @@ reader of a bug report has no way to tell that a third of the run is missing.
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -45,6 +46,11 @@ class Event:
     raw_type: str = ""
     hidden: bool = False
 
+
+# Individual counters must be exactly representable in the browser's numeric format, and
+# deeply nested data must remain serializable by all downstream replay stages.
+MAX_SAFE_TOKEN_COUNT = (1 << 53) - 1
+MAX_RECORD_DEPTH = 128
 
 # Record types that carry no content a reader of a replay would want. They are counted and
 # reported rather than silently dropped, so the totals still add up.
@@ -113,7 +119,7 @@ def _valid_message_payload(rec):
                        (detail, ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"))):
         for name in names:
             value = obj.get(name)
-            if value is not None and (type(value) is not int or value < 0):
+            if value is not None and (type(value) is not int or not 0 <= value <= MAX_SAFE_TOKEN_COUNT):
                 return False
     for block in _blocks(msg.get("content")):
         kind = block.get("type")
@@ -154,6 +160,27 @@ def _reject_nonfinite_constant(value):
     raise ValueError("Non-finite JSON constant")
 
 
+def _finite_float(value):
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise ValueError("JSON number outside finite float range")
+    return parsed
+
+
+def _check_depth(value):
+    # The decoder may accept more nesting than a later encoder, depending on
+    # the interpreter and call stack. Reject just that row before extraction.
+    stack = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if depth > MAX_RECORD_DEPTH:
+            raise ValueError("Excessive JSON nesting")
+        if isinstance(current, dict):
+            stack.extend((child, depth + 1) for child in current.values())
+        elif isinstance(current, list):
+            stack.extend((child, depth + 1) for child in current)
+
+
 def parse_transcript(path, *, include_thinking: bool = False, include_sidechains: bool = True):
     """Return events and counts, skipping unparseable JSON or invalid record envelopes."""
     records = []
@@ -172,8 +199,10 @@ def parse_transcript(path, *, include_thinking: bool = False, include_sidechains
                 # evidence; a literal JSON surrogate escape is still parsed normally.
                 line.encode("utf-8")
                 rec = json.loads(line, object_pairs_hook=_unique_members,
-                                 parse_constant=_reject_nonfinite_constant)
-            except (UnicodeEncodeError, ValueError):
+                                 parse_constant=_reject_nonfinite_constant,
+                                 parse_float=_finite_float)
+                _check_depth(rec)
+            except (UnicodeEncodeError, ValueError, RecursionError):
                 # Counted, not hidden. A truncated final line is normal for a live session.
                 stats["unparsable"] += 1
                 continue

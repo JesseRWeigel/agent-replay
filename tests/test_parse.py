@@ -214,3 +214,29 @@ class ParseShapeTests(unittest.TestCase):
                 "null usage is valid", "successful result", "failed result", "after malformed flags",
             ])
             self.assertEqual([e["err"] for e in payload if e["kind"] == "tool_result"], [False, True])
+
+    def test_cli_keeps_good_rows_when_numeric_usage_or_nesting_cannot_be_replayed(self):
+        call = '{"type":"assistant","timestamp":"2026-11-19T10:00:00Z","message":{"content":[{"type":"tool_use","id":"call","name":"Probe","input":{"value":%s}}]}}'
+        # Valid JSON number syntax can overflow Python's float representation.
+        # Extremely deep JSON cannot be decoded by the standard parser.
+        huge_usage = '{"type":"assistant","message":{"model":"claude-sonnet-4","content":"invalid count","usage":{"input_tokens":' + '9' * 400 + '}}}'
+        rows = [json.dumps(user("before malformed data")),
+                call % "1e999", call % "-1e999",
+                call % ("[" * 1500 + "0" + "]" * 1500),
+                huge_usage, call % "1.25e3",
+                json.dumps(user("after malformed data"))]
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "test.jsonl"
+            out = Path(tmp) / "replay.html"
+            log.write_text("\n".join(rows) + "\n", encoding="utf-8")
+            for flags in ([], ["--audit-only"]):
+                run = subprocess.run([sys.executable, "-m", "agent_replay.cli", str(log),
+                                      "-o", str(out), *flags], capture_output=True, text=True)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn("4 unparsable", run.stdout if flags else out.read_text())
+            payload = json.loads(out.read_text().split('<script id="events" type="application/json">', 1)[1]
+                                 .split("</script>", 1)[0])
+            self.assertEqual(len(payload), 3)
+            self.assertEqual(payload[0]["text"], "before malformed data")
+            self.assertEqual(json.loads(payload[1]["args"]), {"value": 1250.0})
+            self.assertEqual(payload[2]["text"], "after malformed data")
