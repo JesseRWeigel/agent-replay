@@ -157,3 +157,35 @@ class OutputPathTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertTrue(alias.is_symlink())
         self.assertIn("Keep this transcript.", target.read_text(encoding="utf-8"))
+
+class TruncationEvidenceTests(unittest.TestCase):
+    def test_cli_discloses_truncated_write_and_arguments(self):
+        import re
+        import subprocess
+        import sys
+
+        lines = [f"line {i:02}" for i in range(40)] + ["important final line"]
+        calls = [
+            {"type": "tool_use", "name": "Write", "id": "write",
+             "input": {"file_path": "sample.txt", "content": "\n".join(lines)}},
+            {"type": "tool_use", "name": "Probe", "id": "probe",
+             "input": {"description": "x" * 150}},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "synthetic.jsonl"
+            output = Path(tmp) / "replay.html"
+            source.write_text(json.dumps({"type": "assistant",
+                                          "message": {"content": calls}}) + "\n")
+            run = subprocess.run(
+                [sys.executable, "-m", "agent_replay.cli", str(source),
+                 "-o", str(output), "--max-output", "64"],
+                capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            page = output.read_text()
+            rows = json.loads(re.search(
+                r'<script id="events" type="application/json">(.*?)</script>',
+                page, re.S).group(1))
+            self.assertEqual(rows[0]["diff"][-1], " … 1 more lines")
+            self.assertEqual(rows[1]["args_trunc"],
+                             len(json.dumps(calls[1]["input"], indent=1)) - 64)
+            self.assertIn("arguments truncated", page)
