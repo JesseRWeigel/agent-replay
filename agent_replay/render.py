@@ -138,17 +138,24 @@ JS = r"""
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
-  // Placeholders are highlighted so a reader can see WHERE something was removed. Applied
-  // after escaping, so the markup here is the only markup that can reach the DOM.
+  // Match against the original text, then escape each fragment separately. Searching the
+  // escaped HTML breaks entities and can insert marks inside earlier highlight markup.
   function mark(s, terms) {
-    var out = esc(s);
-    (terms || []).forEach(function (t) {
-      if (t.length < 2) return;
-      out = out.replace(new RegExp('(' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi'),
-                        '<mark>$1</mark>');
+    var raw = String(s == null ? '' : s);
+    var alternatives = (terms || []).filter(function (t) { return t.length >= 2; })
+      .sort(function (a, b) { return b.length - a.length; })
+      .map(function (t) { return t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); });
+    var pattern = new RegExp('\\[redacted:([a-z-]+)\\]' +
+                            (alternatives.length ? '|(?:' + alternatives.join('|') + ')' : ''), 'gi');
+    var out = '', end = 0;
+    raw.replace(pattern, function (match, label, offset) {
+      out += esc(raw.slice(end, offset));
+      out += label ? '<span class="redacted" title="a secret was removed here">[' +
+                     esc(label) + ']</span>' : '<mark>' + esc(match) + '</mark>';
+      end = offset + match.length;
+      return match;
     });
-    return out.replace(/\[redacted:([a-z\-]+)\]/g,
-                       '<span class="redacted" title="a secret was removed here">[$1]</span>');
+    return out + esc(raw.slice(end));
   }
   function money(v) { return '$' + (v < 0.01 ? v.toFixed(4) : v.toFixed(2)); }
   function toks(n) {
@@ -163,7 +170,7 @@ JS = r"""
     if (e.diff) {
       h += '<div class="diff">';
       e.diff.forEach(function (d) {
-        h += '<div class="' + (d[0] === '+' ? 'a' : 'd') + '">' + esc(d) + '</div>';
+        h += '<div class="' + (d[0] === '+' ? 'a' : 'd') + '">' + mark(d, terms) + '</div>';
       });
       h += '</div>';
     }
@@ -194,7 +201,7 @@ JS = r"""
       if (t && e.tool !== t) return false;
       if (e404 && !e.err) return false;
       if (terms.length) {
-        var hay = (e.text + ' ' + (e.tool || '') + ' ' + (e.args || '')).toLowerCase();
+        var hay = (e.text + ' ' + (e.tool || '') + ' ' + (e.args || '') + ' ' + (e.diff || []).join(' ')).toLowerCase();
         for (var i = 0; i < terms.length; i++) if (hay.indexOf(terms[i]) === -1) return false;
       }
       return true;
