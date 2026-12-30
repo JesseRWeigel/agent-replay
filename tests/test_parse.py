@@ -87,6 +87,44 @@ class ParseShapeTests(unittest.TestCase):
             self.assertIn("no events from 2 lines", run.stderr)
             self.assertEqual(out.read_text(encoding="utf-8"), "last good replay")
 
+    def test_cli_marks_omitted_nontext_tool_results_without_exporting_payloads(self):
+        # Read and browser tools commonly return images, sometimes mixed with text.
+        screenshot = {"type": "image", "source": {"type": "base64", "data": "fictional-image-data"}}
+        document = {"type": "document", "source": {"type": "url", "url": "https://example.test/private-document"}}
+        unknown = {"type": "future_media", "payload": "fictional-future-payload"}
+        def result(call_id, content, error=False):
+            return {"type": "user", "timestamp": "2026-11-19T10:00:00Z",
+                    "message": {"content": [{"type": "tool_result", "tool_use_id": call_id,
+                                            "content": content, "is_error": error}]}}
+        rows = [
+            result("image-only", [screenshot]),
+            result("mixed", [{"type": "text", "text": "before image"}, screenshot,
+                             {"type": "text", "text": "after image"}, document, unknown, 17], True),
+            result("text-only", [{"type": "text", "text": "ordinary text"}]),
+            result("empty", []),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "test.jsonl"
+            out = Path(tmp) / "replay.html"
+            log.write_text("\n".join(map(json.dumps, rows)) + "\n", encoding="utf-8")
+            run = subprocess.run([sys.executable, "-m", "agent_replay.cli", str(log),
+                                  "-o", str(out)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            page = out.read_text(encoding="utf-8")
+            payload = json.loads(page.split('<script id="events" type="application/json">', 1)[1]
+                                 .split("</script>", 1)[0])
+            self.assertEqual([e["kind"] for e in payload], ["tool_result"] * 4)
+            self.assertEqual([e["text"] for e in payload], [
+                "[omitted image content]",
+                "before image\n[omitted image content]\nafter image\n[omitted document content]"
+                "\n[omitted unsupported content]\n[omitted unsupported content]",
+                "ordinary text", "",
+            ])
+            self.assertEqual([e["err"] for e in payload], [False, True, False, False])
+            for hidden in ("fictional-image-data", "private-document", "fictional-future-payload"):
+                self.assertNotIn(hidden, page)
+            self.assertNotIn("unparsable", page)
+
     def test_cli_preserves_valid_rows_amid_malformed_message_payloads(self):
         malformed = [
             {"content": [{"type": "text", "text": 123}]},

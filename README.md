@@ -144,6 +144,9 @@ disambiguate reused IDs; otherwise the ID must be unique within the same main/su
 scope. Results without a reliable call name remain visible (including errors) and are
 counted as unlinked in the replay subtitle and audit. Filtering out subagents does not
 allow their calls to be attributed to main-chain results.
+Image, document, and other non-text blocks in tool results are marked at their original
+positions, rather than silently disappearing. Their media bytes, source URLs, and other
+non-text metadata are not embedded in the replay.
 
 ## Minecraft trial walkthroughs
 
