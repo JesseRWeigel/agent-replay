@@ -167,8 +167,11 @@ JS = r"""
       });
       h += '</div>';
     }
-    if (e.args) {
-      h += '<details><summary>arguments</summary><pre>' + mark(e.args, terms) + '</pre></details>';
+    if (e.args || e.args_trunc) {
+      h += '<details><summary>arguments</summary><pre>' + mark(e.args, terms) + '</pre>';
+      if (e.args_trunc) h += '<p class="trunc">arguments truncated, ' +
+                             e.args_trunc + ' more characters</p>';
+      h += '</details>';
     }
     if (e.text) {
       if (e.kind === 'tool_result' || e.kind === 'tool_use') {
@@ -277,6 +280,7 @@ def build(events, meta: dict, *, max_output: int = 6000) -> str:
             trunc = len(text) - max_output
             text = text[:max_output]
         args = ""
+        args_trunc = 0
         diff = None
         if e.kind == "tool_use" and e.tool_input:
             ti = dict(e.tool_input)
@@ -289,14 +293,17 @@ def build(events, meta: dict, *, max_output: int = 6000) -> str:
                 diff = _diff_lines(ti.pop("old_string"), ti.pop("new_string"))
             if e.tool == "Write" and isinstance(ti.get("content"), str):
                 c = ti.pop("content", "")
-                diff = [f"+{l}" for l in c.split("\n")[:40]]
-                if c.count("\n") > 40:
-                    diff.append(f" … {c.count(chr(10)) - 40} more lines")
-            args = json.dumps(ti, indent=1)[:max_output] if ti else ""
+                lines = c.split("\n")
+                diff = [f"+{l}" for l in lines[:40]]
+                if len(lines) > 40:
+                    diff.append(f" … {len(lines) - 40} more lines")
+            args = json.dumps(ti, indent=1) if ti else ""
+            args_trunc = max(0, len(args) - max_output)
+            args = args[:max_output]
         payload.append({
             "i": e.index, "kind": e.kind, "tool": e.tool, "text": text,
             "len": len(e.text or ""), "trunc": trunc, "err": e.is_error,
-            "args": args, "diff": diff, "usd": round(usd, 6), "tok": tok,
+            "args": args, "args_trunc": args_trunc, "diff": diff, "usd": round(usd, 6), "tok": tok,
             "clock": (e.ts or "")[11:19],
         })
 
