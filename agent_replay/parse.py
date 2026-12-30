@@ -284,9 +284,18 @@ def parse_transcript(path, *, include_thinking: bool = False, include_sidechains
                 elif bt == "tool_result":
                     content = b.get("content")
                     if isinstance(content, list):
-                        text = "\n".join(
-                            c.get("text", "") for c in content
-                            if isinstance(c, dict) and c.get("type") == "text")
+                        parts = []
+                        for item in content:
+                            kind = item.get("type") if isinstance(item, dict) else None
+                            if kind == "text":
+                                parts.append(item.get("text", ""))
+                            elif kind in ("image", "document"):
+                                # State that evidence was omitted; never copy binary data,
+                                # URLs or other metadata from a non-text result into HTML.
+                                parts.append(f"[omitted {kind} content]")
+                            else:
+                                parts.append("[omitted unsupported content]")
+                        text = "\n".join(parts)
                     else:
                         text = content if isinstance(content, str) else json.dumps(content)[:4000]
                     events.append(Event(i, "tool_result", "user", ts, text=text or "",
