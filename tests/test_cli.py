@@ -189,3 +189,33 @@ class TruncationEvidenceTests(unittest.TestCase):
             self.assertEqual(rows[1]["args_trunc"],
                              len(json.dumps(calls[1]["input"], indent=1)) - 64)
             self.assertIn("arguments truncated", page)
+
+    def test_cli_structured_result_uses_requested_output_limit(self):
+        import re
+        import subprocess
+        import sys
+
+        result = {"summary": "x" * 4200, "status": "final status marker"}
+        content = json.dumps(result)
+        records = [
+            {"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "name": "Probe", "id": "probe", "input": {}}]}},
+            {"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "probe", "content": result}]}},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "synthetic.jsonl"
+            output = Path(tmp) / "replay.html"
+            source.write_text("\n".join(map(json.dumps, records)) + "\n")
+            for limit in (6000, 4100):
+                with self.subTest(limit=limit):
+                    run = subprocess.run(
+                        [sys.executable, "-m", "agent_replay.cli", str(source),
+                         "-o", str(output), "--max-output", str(limit)],
+                        capture_output=True, text=True)
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    rows = json.loads(re.search(
+                        r'<script id="events" type="application/json">(.*?)</script>',
+                        output.read_text(), re.S).group(1))
+                    self.assertEqual(rows[1]["text"], content[:limit])
+                    self.assertEqual(rows[1].get("trunc", 0), max(0, len(content) - limit))

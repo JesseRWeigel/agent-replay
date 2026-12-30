@@ -297,7 +297,9 @@ def parse_transcript(path, *, include_thinking: bool = False, include_sidechains
                                 parts.append("[omitted unsupported content]")
                         text = "\n".join(parts)
                     else:
-                        text = content if isinstance(content, str) else json.dumps(content)[:4000]
+                        # Keep the complete serialized result for redaction; the renderer
+                        # applies the caller's output limit and reports the omitted length.
+                        text = content if isinstance(content, str) else json.dumps(content)
                     events.append(Event(i, "tool_result", "user", ts, text=text or "",
                                         tool_id=b.get("tool_use_id", ""),
                                         is_error=bool(b.get("is_error")), uuid=uuid,
