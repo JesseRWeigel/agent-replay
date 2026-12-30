@@ -61,12 +61,14 @@ IGNORED_TYPES = {
 
 
 def _blocks(content):
-    """Message content is either a plain string or a list of typed blocks."""
+    """Return typed blocks; None marks a malformed block without retaining its data."""
     if isinstance(content, str):
         return [{"type": "text", "text": content}]
     if isinstance(content, list):
-        return [b for b in content if isinstance(b, dict)]
-    return []
+        return [b if isinstance(b, dict) and isinstance(b.get("type"), str) else None
+                for b in content]
+    # Absent content and empty lists can be legitimate accounting-only snapshots.
+    return [] if content is None else [None]
 
 
 _ISO_SECONDS_FRACTION = re.compile(
@@ -122,6 +124,8 @@ def _valid_message_payload(rec):
             if value is not None and (type(value) is not int or not 0 <= value <= MAX_SAFE_TOKEN_COUNT):
                 return False
     for block in _blocks(msg.get("content")):
+        if block is None:
+            continue
         kind = block.get("type")
         if kind in ("text", "thinking") and not isinstance(
                 block.get(kind), (str, type(None))):
@@ -235,7 +239,7 @@ def parse_transcript(path, *, include_thinking: bool = False, include_sidechains
         side = bool(rec.get("isSidechain"))
         if rtype in ("user", "assistant"):
             for block in _blocks((rec.get("message") or {}).get("content")):
-                if block.get("type") == "tool_use" and block.get("id"):
+                if block is not None and block.get("type") == "tool_use" and block.get("id"):
                     call_id = block["id"]
                     name = block.get("name", "?")
                     uuid = rec.get("uuid")
@@ -259,6 +263,12 @@ def parse_transcript(path, *, include_thinking: bool = False, include_sidechains
 
         if rtype in ("user", "assistant"):
             for b in _blocks(msg.get("content")):
+                if b is None:
+                    events.append(Event(i, "unknown", rtype, ts,
+                                        text="[unrendered malformed message block]",
+                                        uuid=uuid, parent=parent, sidechain=side, raw_type=rtype))
+                    i += 1
+                    continue
                 bt = b.get("type")
                 if bt == "text":
                     txt = (b.get("text") or "").strip()

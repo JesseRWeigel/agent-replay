@@ -138,6 +138,9 @@ replay looks like a clean run.
 
 **A record the parser does not understand is kept as an `unknown` event**, not dropped. Silently
 skipping is how an exporter produces a replay that looks complete and is not.
+Unsupported message shapes and malformed entries in a block list likewise show an
+unknown placeholder at their original positions, without copying the malformed payload.
+Empty or absent content can still be used for accounting-only snapshots.
 
 **Tool result names are evidence, not guesses.** A recorded parent UUID and tool ID can
 disambiguate reused IDs; otherwise the ID must be unique within the same main/subagent

@@ -37,6 +37,40 @@ class ParseShapeTests(unittest.TestCase):
             ("unknown", "[record of type 'future-record' is not rendered]"), ("user", "later"),
         ])
 
+    def test_unsupported_message_shapes_are_visible_without_copying_payloads(self):
+        rows = [
+            user([{"type": "text", "text": "before"}, "fictional-scalar-payload",
+                  {"type": ["fictional-invalid-type"], "payload": "fictional-block-payload"},
+                  None, {"type": "text", "text": "after"}]),
+            user({"type": "text", "text": "fictional-unwrapped-payload"}),
+            user(42),
+            user(None),
+            user([]),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "test.jsonl"
+            out = Path(tmp) / "replay.html"
+            log.write_text("\n".join(map(json.dumps, rows)) + "\n", encoding="utf-8")
+            events, stats = parse_transcript(log)
+            run = subprocess.run([sys.executable, "-m", "agent_replay.cli", str(log),
+                                  "-o", str(out)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            page = out.read_text(encoding="utf-8")
+        self.assertEqual(stats["unparsable"], 0)
+        self.assertEqual(stats["events"], 7)
+        self.assertEqual([(e.kind, e.text) for e in events], [
+            ("user", "before"),
+            ("unknown", "[unrendered malformed message block]"),
+            ("unknown", "[unrendered malformed message block]"),
+            ("unknown", "[unrendered malformed message block]"),
+            ("user", "after"),
+            ("unknown", "[unrendered malformed message block]"),
+            ("unknown", "[unrendered malformed message block]"),
+        ])
+        self.assertIn("7 events from 5 transcript lines", page)
+        self.assertIn("[unrendered malformed message block]", page)
+        self.assertNotIn("fictional-", page)
+
     def test_sorts_by_instant_across_offsets_and_optional_fractions(self):
         rows = [
             user("one millisecond later", "2026-11-19T10:00:00.001Z"),
