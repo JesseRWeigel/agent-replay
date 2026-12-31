@@ -63,6 +63,39 @@ class OutputPathTests(unittest.TestCase):
                 self.assertIn("base64-encoded", err)
                 self.assertEqual(output.read_bytes(), b"previous valid replay")
 
+    def test_max_output_limits_inline_diff_preview(self):
+        records = [
+            {"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "name": "Write", "id": "w",
+                 "input": {"content": "A" * 100 + "\n" + "B" * 100}},
+                {"type": "tool_use", "name": "Edit", "id": "e",
+                 "input": {"old_string": "C" * 100, "new_string": "D" * 100}},
+            ]}},
+        ]
+        self.source.write_text("\n".join(map(json.dumps, records)) + "\n")
+        output = self.root / "replay.html"
+        code, err = self.run_cli(output, "--max-output", "20")
+        self.assertEqual(code, 0, err)
+        page = output.read_text()
+        payload = json.loads(page.split('<script id="events" type="application/json">', 1)[1]
+                             .split("</script>", 1)[0])
+        for event, prefix in zip(payload, ("+A", "-C")):
+            self.assertEqual(len("".join(event["diff"])), 20)
+            self.assertTrue(event["diff"][0].startswith(prefix))
+            self.assertEqual(event["diff_trunc"], 182)
+        self.assertIn("diff preview truncated", page)
+        code, err = self.run_cli(output, "--max-output", "0")
+        self.assertEqual(code, 0, err)
+        payload = json.loads(output.read_text().split(
+            '<script id="events" type="application/json">', 1)[1].split("</script>", 1)[0])
+        self.assertEqual([event["diff"] for event in payload], [[], []])
+        self.assertEqual([event["diff_trunc"] for event in payload], [202, 202])
+        previous = output.read_bytes()
+        with self.assertRaises(SystemExit) as error:
+            self.run_cli(output, "--max-output", "-1")
+        self.assertEqual(error.exception.code, 2)
+        self.assertEqual(output.read_bytes(), previous)
+
     def test_export_still_replaces_an_existing_distinct_output(self):
         output = self.root / "replay.html"
         output.write_text("old output", encoding="utf-8")
@@ -186,6 +219,8 @@ class TruncationEvidenceTests(unittest.TestCase):
                 r'<script id="events" type="application/json">(.*?)</script>',
                 page, re.S).group(1))
             self.assertEqual(rows[0]["diff"][-1], " … 1 more lines")
+            self.assertEqual(len("".join(rows[0]["diff"][:-1])), 64)
+            self.assertEqual(rows[0]["diff_trunc"], 40 * 8 - 64)
             self.assertEqual(rows[1]["args_trunc"],
                              len(json.dumps(calls[1]["input"], indent=1)) - 64)
             self.assertIn("arguments truncated", page)

@@ -167,13 +167,15 @@ JS = r"""
 
   function block(e, terms) {
     var h = '';
-    if (e.diff) {
+    if (e.diff && e.diff.length) {
       h += '<div class="diff">';
       e.diff.forEach(function (d) {
         h += '<div class="' + (d[0] === '+' ? 'a' : 'd') + '">' + mark(d, terms) + '</div>';
       });
       h += '</div>';
     }
+    if (e.diff_trunc) h += '<p class="trunc">diff preview truncated, ' +
+                             e.diff_trunc + ' more characters</p>';
     if (e.args || e.args_trunc) {
       h += '<details><summary>arguments</summary><pre>' + mark(e.args, terms) + '</pre>';
       if (e.args_trunc) h += '<p class="trunc">arguments truncated, ' +
@@ -289,6 +291,7 @@ def build(events, meta: dict, *, max_output: int = 6000) -> str:
         args = ""
         args_trunc = 0
         diff = None
+        diff_trunc = 0
         if e.kind == "tool_use" and e.tool_input:
             ti = dict(e.tool_input)
             # A failed tool call can have valid JSON arguments with invalid field types.
@@ -304,13 +307,33 @@ def build(events, meta: dict, *, max_output: int = 6000) -> str:
                 diff = [f"+{l}" for l in lines[:40]]
                 if len(lines) > 40:
                     diff.append(f" … {len(lines) - 40} more lines")
+            if diff is not None:
+                # The existing line limit alone cannot bound a minified or
+                # machine-generated single-line edit. Cap the preview characters
+                # too, including line prefixes, and report omissions explicitly.
+                # The line-limit notice is metadata, not source content; keep it
+                # even when the preview itself exhausts the character budget.
+                line_notice = diff.pop() if diff and diff[-1].startswith(" … ") else None
+                diff_trunc = max(0, sum(map(len, diff)) - max_output)
+                if diff_trunc:
+                    remaining = max_output
+                    bounded = []
+                    for line in diff:
+                        if remaining <= 0:
+                            break
+                        bounded.append(line[:remaining])
+                        remaining -= len(bounded[-1])
+                    diff = bounded
+                if line_notice:
+                    diff.append(line_notice)
             args = json.dumps(ti, indent=1) if ti else ""
             args_trunc = max(0, len(args) - max_output)
             args = args[:max_output]
         payload.append({
             "i": e.index, "kind": e.kind, "tool": e.tool, "text": text,
             "len": len(e.text or ""), "trunc": trunc, "err": e.is_error,
-            "args": args, "args_trunc": args_trunc, "diff": diff, "usd": round(usd, 6), "tok": tok,
+            "args": args, "args_trunc": args_trunc, "diff": diff, "diff_trunc": diff_trunc,
+            "usd": round(usd, 6), "tok": tok,
             "clock": (e.ts or "")[11:19],
         })
 

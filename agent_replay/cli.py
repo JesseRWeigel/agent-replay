@@ -74,7 +74,7 @@ def main(argv=None) -> int:
     p.add_argument("--no-sidechains", action="store_true",
                    help="drop subagent transcripts")
     p.add_argument("--max-output", type=int, default=6000,
-                   help="truncate any single tool output beyond this many characters")
+                   help="limit displayed text, arguments and diff previews to this many characters")
     p.add_argument("--keep-home", action="store_true",
                    help="do not replace the home directory path with ~")
     p.add_argument("--list", action="store_true", help="list recent transcripts and exit")
@@ -84,6 +84,8 @@ def main(argv=None) -> int:
                    help="write the file even if the post-render scan finds something. "
                         "Refuses by default, and you should leave it that way")
     a = p.parse_args(argv)
+    if a.max_output < 0:
+        p.error("--max-output must be nonnegative")
 
     if a.format == "minecraft-trial" and (not a.transcript or a.list or a.include_thinking):
         p.error("minecraft-trial requires an explicit file and does not accept --list/--include-thinking")
