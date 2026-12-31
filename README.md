@@ -258,10 +258,10 @@ The first three passed cleanly before check 3b existed, which is how that check 
 - **The cost figure is an API-equivalent USD list-price estimate, not your invoice.** It ignores
   subscription plans, discounts, batch pricing, and spend that happened outside the transcript.
   Calls with no known rate are omitted from dollars, retained in token totals, and disclosed.
-- **Long tool outputs are truncated** at `--max-output`, default 6000 characters, with the dropped
-  count shown.
+- **Long text, tool arguments and inline diff previews are truncated** at `--max-output`,
+  default 6000 characters each, with the dropped preview count shown. The diff also has a line limit.
 - **The diff for `Edit` is not a real LCS.** Equal leading and trailing lines are dropped and the
-  differing middle is shown whole, which is right for a single-hunk edit and never claims a line
+  differing middle is previewed, which is right for a single-hunk edit and never claims a line
   is unchanged when it is not.
 - **Read the file before you post it.** This makes a leak much less likely and cannot make it
   impossible, and no tool that pattern-matches text can.
