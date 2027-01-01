@@ -371,14 +371,16 @@ def build(events, meta: dict, *, max_output: int = 6000) -> str:
         f'Rates: {html.escape(RATE_SOURCE)}. Subscription plans, discounts, and other billing '
         'adjustments are not represented.'
     ]
+    display_models = meta.get("display_models", {})
     if total.estimated_calls:
-        models = ", ".join(sorted(total.estimated_models))
+        models = ", ".join(display_models.get(m, m) for m in sorted(total.estimated_models))
         price_parts.append(
             f'{total.estimated_calls:,} of {total_calls:,} billed responses used family-rate '
             f'estimates for {html.escape(models)}.'
         )
     if total.unpriced_calls:
-        models = ", ".join(sorted(total.unpriced_models)) or "an unidentified model"
+        models = (", ".join(display_models.get(m, m) for m in sorted(total.unpriced_models))
+                  or "an unidentified model")
         price_parts.append(
             f'<b>The displayed dollar total is incomplete.</b> {total.unpriced_calls:,} of '
             f'{total_calls:,} billed responses had no known rate and were omitted: '
