@@ -96,6 +96,27 @@ class ParseShapeTests(unittest.TestCase):
         ])
         self.assertEqual(events[2].ts, "2026-11-19T05:00:00-05:00")
 
+    def test_cli_preserves_indentation_and_boundary_newlines_in_message_text(self):
+        # Indentation is semantic in code and Markdown; don't modify the initial
+        # line of a multiline excerpt or remove its trailing newline.
+        excerpt = "    if ready:\n        run()\n"
+        reply = "\n\n    code example\n"
+        rows = [user(excerpt), user("  \n\t "),
+                {"type": "assistant", "message": {"content": [
+                    {"type": "text", "text": reply}]}}]
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "test.jsonl"
+            out = Path(tmp) / "replay.html"
+            log.write_text("\n".join(map(json.dumps, rows)) + "\n", encoding="utf-8")
+            run = subprocess.run([sys.executable, "-m", "agent_replay.cli", str(log),
+                                  "-o", str(out)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            page = out.read_text(encoding="utf-8")
+            payload = json.loads(page.split('<script id="events" type="application/json">', 1)[1]
+                                 .split("</script>", 1)[0])
+            self.assertEqual([(e["kind"], e["text"], e["len"]) for e in payload],
+                             [("assistant", reply, len(reply)), ("user", excerpt, len(excerpt))])
+
     def test_cli_reports_bad_record_and_exports_good_content(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "test.jsonl"

@@ -271,8 +271,10 @@ def parse_transcript(path, *, include_thinking: bool = False, include_sidechains
                     continue
                 bt = b.get("type")
                 if bt == "text":
-                    txt = (b.get("text") or "").strip()
-                    if not txt:
+                    # Ignore whitespace-only blocks, but keep significant indentation
+                    # and boundary newlines in real message text.
+                    txt = b.get("text") or ""
+                    if not txt.strip():
                         continue
                     events.append(Event(i, rtype, rtype, ts, text=txt, usage=usage,
                                         model=model, uuid=uuid, parent=parent,
