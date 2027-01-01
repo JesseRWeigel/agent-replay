@@ -306,6 +306,10 @@ def parse_transcript(path, *, include_thinking: bool = False, include_sidechains
                             else:
                                 parts.append("[omitted unsupported content]")
                         text = "\n".join(parts)
+                    elif isinstance(content, dict) and content.get("type") in ("image", "document"):
+                        # A singleton media block may arrive without the usual array
+                        # wrapper. Apply the same omission policy before serialization.
+                        text = f"[omitted {content['type']} content]"
                     else:
                         # Keep the complete serialized result for redaction; the renderer
                         # applies the caller's output limit and reports the omitted length.
