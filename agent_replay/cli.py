@@ -25,8 +25,8 @@ def find_transcripts(root=None):
                   key=lambda p: os.path.getmtime(p), reverse=True)
 
 
-def scrub_events(events, *, home):
-    """Redact every text-bearing field in place, returning combined counts."""
+def scrub_events(events, *, home, metadata=None):
+    """Redact rendered event fields and metadata, returning combined counts."""
     found: dict = {}
 
     def merge(res):
@@ -39,6 +39,8 @@ def scrub_events(events, *, home):
         return res.text
 
     for e in events:
+        if e.tool:
+            e.tool = merge(redact.redact(e.tool, home=home))
         if e.text:
             e.text = merge(redact.redact(e.text, home=home))
         if e.tool_input:
@@ -56,6 +58,15 @@ def scrub_events(events, *, home):
                 # escape sequence. Keeping the redacted string is right: the alternative is
                 # restoring the unredacted original, which would publish the secret.
                 e.tool_input = {"_redacted_arguments": cleaned}
+    if metadata is not None:
+        metadata["title"] = merge(redact.redact(metadata["title"], home=home))
+        # Keep original model identities for response deduplication and pricing;
+        # redact only the labels that are rendered in the pricing explanation.
+        totals = cost.accumulate(events)
+        metadata["display_models"] = {
+            model: merge(redact.redact(model, home=home))
+            for model in sorted(totals.estimated_models | totals.unpriced_models)
+        }
     return found
 
 
@@ -132,7 +143,8 @@ def main(argv=None) -> int:
         return 2
 
     home = None if a.keep_home else os.path.expanduser("~")
-    found = scrub_events(events, home=home)
+    metadata = {"title": a.title or f"Agent run: {os.path.basename(path)[:8]}"}
+    found = scrub_events(events, home=home, metadata=metadata)
     red_total = sum(r.count for r in found.values())
 
     if a.audit_only:
@@ -152,7 +164,6 @@ def main(argv=None) -> int:
                   f"({c.priced_calls} exact, {c.estimated_calls} family-estimated, "
                   f"{c.unpriced_calls} unavailable; not an invoice)")
 
-    title = a.title or f"Agent run: {os.path.basename(path)[:8]}"
     subtitle = (f"{visible_events:,} events from {stats['lines']:,} transcript lines"
                 + (f", {stats['unparsable']} unparsable" if stats["unparsable"] else "")
                 + (f", {stats['sidechain']:,} from subagents" if stats["sidechain"] else "")
@@ -160,7 +171,7 @@ def main(argv=None) -> int:
     if a.format == "minecraft-trial":
         subtitle = stats["notice"]
     page = render.build(events, {
-        "title": title, "subtitle": subtitle, "redactions": found,
+        **metadata, "subtitle": subtitle, "redactions": found,
         "thinking": a.include_thinking,
         "accounting_available": a.format != "minecraft-trial",
     }, max_output=a.max_output)

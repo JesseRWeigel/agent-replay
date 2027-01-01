@@ -96,6 +96,44 @@ class OutputPathTests(unittest.TestCase):
         self.assertEqual(error.exception.code, 2)
         self.assertEqual(output.read_bytes(), previous)
 
+    def test_export_redacts_title_tool_and_model_labels_without_changing_cost(self):
+        # Low-entropy assignments are intentionally not credential-shaped enough
+        # for the independent scanner: verify the exported text literally.
+        labels = ("titleprivateword", "toolprivateword", "modelprivateword")
+        tool = "Probe\nADMIN_PASSWORD=" + labels[1]
+        model = "claude-sonnet-custom\nADMIN_PASSWORD=" + labels[2]
+        records = [
+            {"type": "assistant", "message": {"model": model,
+                "usage": {"input_tokens": 1000000}, "content": [
+                    {"type": "tool_use", "name": tool, "id": "probe", "input": {}}
+                ]}},
+            {"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "probe", "content": "done"}
+            ]}},
+        ]
+        self.source.write_text("\n".join(map(json.dumps, records)) + "\n")
+        output = self.root / "replay.html"
+        code, err = self.run_cli(output, "--title", "Run\nADMIN_PASSWORD=" + labels[0])
+        self.assertEqual(code, 0, err)
+        page = output.read_text()
+        for label in labels:
+            with self.subTest(label=label):
+                self.assertNotIn(label, page)
+        self.assertIn("Run\nADMIN_PASSWORD=[redacted:assigned-secret]", page)
+        self.assertIn("Probe\nADMIN_PASSWORD=[redacted:assigned-secret]", page)
+        self.assertIn("claude-sonnet-custom\nADMIN_PASSWORD=[redacted:assigned-secret]", page)
+        self.assertIn("$3.00", page)
+        self.assertIn("1 of 1 billed responses used family-rate", page)
+        payload = json.loads(page.split('<script id="events" type="application/json">', 1)[1]
+                             .split("</script>", 1)[0])
+        self.assertEqual(payload[0]["tool"], payload[1]["tool"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main([str(self.source), "--audit-only", "--title",
+                             "Run\nADMIN_PASSWORD=" + labels[0]])
+        self.assertEqual(code, 0)
+        self.assertIn("4  assigned-secret", out.getvalue())
+
     def test_export_still_replaces_an_existing_distinct_output(self):
         output = self.root / "replay.html"
         output.write_text("old output", encoding="utf-8")
