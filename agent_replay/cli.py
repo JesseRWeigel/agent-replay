@@ -38,6 +38,18 @@ def scrub_events(events, *, home, metadata=None):
                     cur.samples.append(s)
         return res.text
 
+    def scrub_values(value):
+        # JSON escaping hides line boundaries within arguments (e.g. writing a
+        # multiline .env file). Scrub decoded strings before the contextual
+        # serialized pass, including strings inside nested objects and arrays.
+        if isinstance(value, str):
+            return merge(redact.redact(value, home=home))
+        if isinstance(value, list):
+            return [scrub_values(item) for item in value]
+        if isinstance(value, dict):
+            return {key: scrub_values(item) for key, item in value.items()}
+        return value
+
     for e in events:
         if e.tool:
             e.tool = merge(redact.redact(e.tool, home=home))
@@ -47,9 +59,9 @@ def scrub_events(events, *, home, metadata=None):
             # Round-tripping through JSON catches secrets nested at any depth without needing
             # to walk the structure, and keeps the shape intact for rendering.
             try:
-                blob = json.dumps(e.tool_input)
+                blob = json.dumps(scrub_values(e.tool_input))
             except (TypeError, ValueError):
-                blob = str(e.tool_input)
+                blob = str(scrub_values(e.tool_input))
             cleaned = merge(redact.redact(blob, home=home))
             try:
                 e.tool_input = json.loads(cleaned)

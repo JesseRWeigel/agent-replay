@@ -134,6 +134,33 @@ class OutputPathTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("4  assigned-secret", out.getvalue())
 
+    def test_export_redacts_multiline_assignments_inside_tool_arguments(self):
+        labels = ("fixturepasswordone", "fixturepasswordtwo", "fixturepasswordthree")
+        record = {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Write", "id": "write",
+             "input": {"file_path": "fixture.env",
+                       "content": "before\nADMIN_PASSWORD=" + labels[0] + "\nafter",
+                       "nested": [{"script": "start\nSERVICE_TOKEN=" + labels[1] + "\nend"}],
+                       "password": labels[2], "enabled": True, "count": 2}},
+        ]}}
+        self.source.write_text(json.dumps(record) + "\n")
+        output = self.root / "replay.html"
+        code, err = self.run_cli(output)
+        self.assertEqual(code, 0, err)
+        page = output.read_text()
+        for label in labels:
+            with self.subTest(label=label):
+                self.assertNotIn(label, page)
+        payload = json.loads(page.split('<script id="events" type="application/json">', 1)[1]
+                             .split("</script>", 1)[0])
+        self.assertIn("+ADMIN_PASSWORD=[redacted:assigned-secret]", payload[0]["diff"])
+        args = json.loads(payload[0]["args"])
+        self.assertEqual(args["nested"][0]["script"],
+                         "start\nSERVICE_TOKEN=[redacted:assigned-secret]\nend")
+        self.assertEqual(args["password"], "[redacted:assigned-secret]")
+        self.assertTrue(args["enabled"])
+        self.assertEqual(args["count"], 2)
+
     def test_export_still_replaces_an_existing_distinct_output(self):
         output = self.root / "replay.html"
         output.write_text("old output", encoding="utf-8")
