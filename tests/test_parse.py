@@ -159,6 +159,35 @@ class ParseShapeTests(unittest.TestCase):
                 self.assertNotIn(hidden, page)
             self.assertNotIn("unparsable", page)
 
+    def test_cli_omits_standalone_nontext_tool_result_blocks(self):
+        # Some adapters emit a single content block rather than a block array.
+        # Do not serialize media source metadata into the shareable replay.
+        def result(content):
+            return {"type": "user", "message": {"content": [{
+                "type": "tool_result", "tool_use_id": "call", "content": content,
+            }]}}
+        rows = [
+            result({"type": "image", "source": {"data": "fictional-image-payload"}}),
+            result({"type": "document", "source": {"url": "https://example.test/fictional-document"}}),
+            result({"count": 3, "status": "ordinary structured result"}),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "test.jsonl"
+            out = Path(tmp) / "replay.html"
+            log.write_text("\n".join(map(json.dumps, rows)) + "\n", encoding="utf-8")
+            run = subprocess.run([sys.executable, "-m", "agent_replay.cli", str(log),
+                                  "-o", str(out)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            page = out.read_text(encoding="utf-8")
+        payload = json.loads(page.split('<script id="events" type="application/json">', 1)[1]
+                             .split("</script>", 1)[0])
+        self.assertEqual(payload[0]["text"], "[omitted image content]")
+        self.assertEqual(payload[1]["text"], "[omitted document content]")
+        self.assertEqual(json.loads(payload[2]["text"]),
+                         {"count": 3, "status": "ordinary structured result"})
+        self.assertNotIn("fictional-image-payload", page)
+        self.assertNotIn("fictional-document", page)
+
     def test_cli_preserves_valid_rows_amid_malformed_message_payloads(self):
         malformed = [
             {"content": [{"type": "text", "text": 123}]},
