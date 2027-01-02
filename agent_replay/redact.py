@@ -156,7 +156,7 @@ def shannon(s: str) -> float:
 class Redaction:
     kind: str
     count: int = 0
-    samples: list = field(default_factory=list)   # first bytes only, for the report
+    samples: list = field(default_factory=list)   # lengths only, for the report
 
 
 @dataclass
@@ -185,8 +185,8 @@ def redact(text: str, *, home: str | None = None, extra_patterns=None) -> Result
         r = found.setdefault(kind, Redaction(kind))
         r.count += 1
         if len(r.samples) < 3:
-            # Only a shape hint, never the value: length and first two characters.
-            r.samples.append(f"{matched[:2]}… ({len(matched)} chars)")
+            # Never include any matched characters: short secrets can be entirely exposed.
+            r.samples.append(f"({len(matched)} chars)")
         return _placeholder(kind)
 
     out = text
@@ -342,7 +342,7 @@ LEAK_CHECK = [
 def find_leaks(text: str) -> list[tuple[str, str]]:
     """Anything credential-shaped surviving in the output. Empty list means publishable.
 
-    Returns (label, redacted excerpt) so a failure can be located without printing the secret.
+    Returns (label, length and offset) so a failure can be located without printing any matched characters.
     """
     hits = []
     for label, rx in LEAK_CHECK:
@@ -356,7 +356,7 @@ def find_leaks(text: str) -> list[tuple[str, str]]:
             start = max(0, m.start() - 12)
             if "[redacted:" in (text[start:m.start()] or ""):
                 continue
-            hits.append((label, f"{s[:6]}… ({len(s)} chars) at offset {m.start()}"))
+            hits.append((label, f"({len(s)} chars) at offset {m.start()}"))
     return hits
 
 

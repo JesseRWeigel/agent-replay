@@ -63,6 +63,29 @@ class OutputPathTests(unittest.TestCase):
                 self.assertIn("base64-encoded", err)
                 self.assertEqual(output.read_bytes(), b"previous valid replay")
 
+    def test_audit_diagnostics_never_echo_matched_credentials(self):
+        # The complete two-character password was previously exposed in stdout,
+        # and the first six characters of the decoded token in stderr.
+        from tests.test_redact import key
+        secret = key("ghp_", 36)
+        hidden = base64.b64encode(secret.encode()).decode()
+        self.source.write_text(json.dumps({
+            "type": "user",
+            "message": {"content": 'password="q!"\n' + ('plain text. ' * 20) + 'Encoded fixture: ' + hidden},
+        }) + "\n")
+        output = self.root / "replay.html"
+        for options in (("--audit-only",), ()):
+            with self.subTest(options=options):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = cli.main([str(self.source), "-o", str(output), *options])
+                self.assertEqual(code, 1)
+                self.assertFalse(output.exists())
+                self.assertNotIn("q!", out.getvalue())
+                self.assertNotIn(secret[:6], err.getvalue())
+                self.assertIn("base64-encoded", err.getvalue())
+                self.assertIn("offset", err.getvalue())
+
     def test_max_output_limits_inline_diff_preview(self):
         records = [
             {"type": "assistant", "message": {"content": [
