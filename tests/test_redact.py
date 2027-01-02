@@ -105,6 +105,38 @@ class TestMustRedact(unittest.TestCase):
         self.assertGreater(r.total, 0)
         self.assertEqual(audit(r.text), [])
 
+    def test_low_entropy_header_values_are_removed_completely(self):
+        # These are fictional, format-agnostic secrets. Long high-entropy
+        # headers previously passed the existing count-only test via layer 3.
+        cases = (
+            ("Authorization: Bearer fixture-one", "fixture-one"),
+            ("X-Api-Key: q7!", "q7!"),
+            ("Proxy-Authorization: Basic Zm9vOmJhcg==", "Zm9vOmJhcg=="),
+            ("Cookie: session=fixture-two; preference=light", "fixture-two"),
+            ("Set-Cookie: sid=fixture-three; HttpOnly", "fixture-three"),
+            ("> Authorization: Bearer fixture-verbose", "fixture-verbose"),
+            ("< Set-Cookie: sid=fixture-response; HttpOnly", "fixture-response"),
+            ("Cookie: first=[redacted:github-token]; second=fixture-other", "fixture-other"),
+            ("curl -H 'Authorization: Bearer fixture-four' https://example.test", "fixture-four"),
+            ('curl --header="X-Api-Key: fixture-five" --silent', "fixture-five"),
+            ("curl -H 'Cookie: session=fixture-six' -H 'Accept: text/plain'", "fixture-six"),
+        )
+        for sample, secret in cases:
+            with self.subTest(sample=sample):
+                cleaned = redact(sample).text
+                self.assertNotIn(secret, cleaned)
+                self.assertIn("[redacted:", cleaned)
+                self.assertEqual(redact(cleaned).text, cleaned)
+
+    def test_header_redaction_preserves_adjacent_nonsecret_headers(self):
+        text = "curl -H 'X-Api-Key: fixture-seven' -H 'Accept: text/plain' https://example.test"
+        self.assertEqual(redact(text).text,
+                         "curl -H 'X-Api-Key: [redacted:assigned-secret]' -H 'Accept: text/plain' https://example.test")
+        self.assertEqual(redact("Authorization: Bearer $TOKEN").text,
+                         "Authorization: Bearer $TOKEN")
+        self.assertEqual(redact("X-Api-Key: ${env.API_KEY}").text, "X-Api-Key: ${env.API_KEY}")
+        self.assertEqual(redact("Accept: text/plain").text, "Accept: text/plain")
+
     def test_multiple_secrets_in_one_string_are_all_removed(self):
         text = f"{key('ghp_', 36)} and {key('sk-proj-', 40)} and AKIAIOSFODNN7EXAMPLE"
         r = redact(text)
