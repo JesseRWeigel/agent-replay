@@ -102,10 +102,26 @@ ASSIGNMENTS = [
     # cli flags: --api-key value  /  --token=value
     re.compile(rf"(?i)(--[A-Za-z0-9\-]*{SECRET_WORD}[A-Za-z0-9\-]*[=\s]+)"
                rf"([\"']?)([^\s\"'&;|]{{6,}})(\2)"),
-    # headers: Authorization: <value> / X-Api-Key: <value>
-    re.compile(rf"(?im)^(\s*(?:-H\s+['\"]?)?(?:Authorization|X-[A-Za-z\-]*{SECRET_WORD}[A-Za-z\-]*)"
-               rf"\s*:\s*)([^\n'\"]{{8,}})()()"),
+
 ]
+
+# Raw HTTP header lines and explicitly quoted curl-style header arguments.
+# Keep their value capture separate from generic assignments: the flag's
+# opening quote precedes the header name, not the value, and a cookie can
+# contain multiple credentials separated by punctuation.
+HEADER_NAME = rf"(?:Authorization|Proxy-Authorization|Cookie|Set-Cookie|X-[A-Za-z\-]*{SECRET_WORD}[A-Za-z\-]*)"
+HEADER_LINES = re.compile(
+    rf"(?im)^([ \t]*(?:[<>][ \t]+)?{HEADER_NAME}[ \t]*:[ \t]*)([^\r\n]+)"
+)
+HEADER_ARGUMENTS = re.compile(
+    rf"(?i)((?<![\w-])(?:-H|--header)(?:[ \t]+|=)(['\"]){HEADER_NAME}[ \t]*:[ \t]*)"
+    r"((?:\\[^\r\n]|(?!\2)[^\\\r\n])+)(\2)"
+)
+# A reference to an environment variable is not the value of a credential.
+HEADER_REFERENCE = re.compile(
+    r"(?i)(?:(?:Bearer|Basic)[ \t]+)?(?:\$[A-Za-z_][A-Za-z0-9_]*|\$\{[^\s{}]+\})"
+)
+HEADER_PLACEHOLDER = re.compile(r"\[redacted:[a-z-]+\]")
 
 # --------------------------------------------------- mechanism 3: entropy in a secret context
 ENTROPY_WINDOW = 90          # characters either side of a secret-ish word to search
@@ -200,6 +216,18 @@ def redact(text: str, *, home: str | None = None, extra_patterns=None) -> Result
 
     for kind, rx in (extra_patterns or []):
         out = rx.sub(lambda m, k=kind: note(k, m.group(0)), out)
+
+    # Explicit HTTP headers need no minimum length or entropy threshold:
+    # opaque short tokens and cookie values are just as sensitive as long ones.
+    def clean_header(value):
+        value_stripped = value.strip()
+        if (not value_stripped or HEADER_REFERENCE.fullmatch(value_stripped)
+                or HEADER_PLACEHOLDER.fullmatch(value_stripped)):
+            return value
+        return note("assigned-secret", value)
+
+    out = HEADER_ARGUMENTS.sub(lambda m: m[1] + clean_header(m[3]) + m[4], out)
+    out = HEADER_LINES.sub(lambda m: m[1] + clean_header(m[2]), out)
 
     # 2. Assignment context.
     for rx in ASSIGNMENTS:

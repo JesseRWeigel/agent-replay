@@ -207,6 +207,29 @@ class OutputPathTests(unittest.TestCase):
         for leaked in ("q7!", "suffix", "apostrophe"):
             self.assertNotIn(leaked, page)
 
+    def test_cli_redacts_short_http_headers_in_tool_input_and_result(self):
+        records = [
+            {"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "name": "Bash", "id": "probe",
+                 "input": {"command": "curl -H 'X-Api-Key: fixture-header-secret' https://example.test"}}]}},
+            {"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "probe",
+                 "content": "HTTP/1.1 200 OK\nSet-Cookie: sid=fictional-session; HttpOnly\nContent-Type: text/plain"}]}},
+        ]
+        self.source.write_text("\n".join(map(json.dumps, records)) + "\n")
+        output = self.root / "replay.html"
+        code, err = self.run_cli(output)
+        self.assertEqual(code, 0, err)
+        page = output.read_text()
+        self.assertNotIn("fixture-header-secret", page)
+        self.assertNotIn("fictional-session", page)
+        payload = json.loads(page.split('<script id="events" type="application/json">', 1)[1]
+                             .split("</script>", 1)[0])
+        args = json.loads(payload[0]["args"])
+        self.assertEqual(args["command"], "curl -H 'X-Api-Key: [redacted:assigned-secret]' https://example.test")
+        self.assertEqual(payload[1]["text"],
+                         "HTTP/1.1 200 OK\nSet-Cookie: [redacted:assigned-secret]\nContent-Type: text/plain")
+
     def test_export_still_replaces_an_existing_distinct_output(self):
         output = self.root / "replay.html"
         output.write_text("old output", encoding="utf-8")

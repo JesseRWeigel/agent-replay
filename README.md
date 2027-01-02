@@ -52,7 +52,7 @@ raised to meet the checker rather than the check being relaxed.
 | Layer | Catches | Would miss alone |
 |---|---|---|
 | Known formats | Provider tokens by shape: Anthropic, OpenAI, OpenRouter, GitHub, GitLab, Google, AWS, Slack, Stripe, npm, PyPI, Hugging Face, JWTs, PEM blocks whole or truncated, bearer headers, inline database passwords | `ADMIN_PASSWORD=hunter2`, which matches no format |
-| Assignment context | A value is a secret because of what it is called. dotenv, JSON, YAML, CLI flags, request headers | A bare token pasted into prose |
+| Assignment context | A value is a secret because of what it is called. dotenv, JSON, YAML, CLI flags, HTTP authorization, API-key and cookie headers | A bare token pasted into prose |
 | Entropy near a secret word | A long random-looking string within 90 characters of a word like `api_key`, matching no known prefix | It is the last-resort net rather than the first line |
 
 ### Layering hides its own failures
