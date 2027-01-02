@@ -96,8 +96,9 @@ ASSIGNMENTS = [
     re.compile(rf"(?im)^(\s*(?:export\s+)?[A-Z0-9_]*{SECRET_WORD}[A-Z0-9_]*\s*=\s*)"
                rf"(['\"]?)([^\s'\"#][^\n'\"#]*)(\2)"),
     # json / yaml: "apiKey": "value"
+    # Match the opening quote, honor escaped characters, and redact even short values.
     re.compile(rf"(?i)([\"']?[A-Za-z0-9_\-]*{SECRET_WORD}[A-Za-z0-9_\-]*[\"']?\s*[:=]\s*)"
-               rf"([\"'])([^\"'\n]{{4,}})([\"'])"),
+               rf"([\"'])((?:\\[^\n]|(?!\2)[^\\\n])+)(\2)"),
     # cli flags: --api-key value  /  --token=value
     re.compile(rf"(?i)(--[A-Za-z0-9\-]*{SECRET_WORD}[A-Za-z0-9\-]*[=\s]+)"
                rf"([\"']?)([^\s\"'&;|]{{6,}})(\2)"),
