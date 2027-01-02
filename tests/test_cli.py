@@ -161,6 +161,29 @@ class OutputPathTests(unittest.TestCase):
         self.assertTrue(args["enabled"])
         self.assertEqual(args["count"], 2)
 
+    def test_export_redacts_full_quoted_secret_arguments(self):
+        record = {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Probe", "id": "probe",
+             "input": {"password": "q7!", "nested": [
+                 {"service_token": 'fictional"suffix', "client_secret": "test'apostrophe",
+                  "note": "ordinary \"quotation\"", "enabled": True}]}}
+        ]}}
+        self.source.write_text(json.dumps(record) + "\n")
+        output = self.root / "replay.html"
+        code, err = self.run_cli(output)
+        self.assertEqual(code, 0, err)
+        page = output.read_text()
+        payload = json.loads(page.split('<script id="events" type="application/json">', 1)[1]
+                             .split("</script>", 1)[0])
+        args = json.loads(payload[0]["args"])
+        self.assertEqual(args["password"], "[redacted:assigned-secret]")
+        self.assertEqual(args["nested"][0]["service_token"], "[redacted:assigned-secret]")
+        self.assertEqual(args["nested"][0]["client_secret"], "[redacted:assigned-secret]")
+        self.assertEqual(args["nested"][0]["note"], 'ordinary "quotation"')
+        self.assertTrue(args["nested"][0]["enabled"])
+        for leaked in ("q7!", "suffix", "apostrophe"):
+            self.assertNotIn(leaked, page)
+
     def test_export_still_replaces_an_existing_distinct_output(self):
         output = self.root / "replay.html"
         output.write_text("old output", encoding="utf-8")
